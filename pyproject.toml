@@ -1,0 +1,30 @@
+[project]
+name = "gmail-unread"
+version = "0.1.0"
+description = "Read unread Gmail inbox messages across multiple accounts."
+requires-python = ">=3.12"
+dependencies = [
+    "google-api-python-client>=2.197.0",
+    "google-auth>=2.53.0",
+    "google-auth-oauthlib>=1.4.0",
+    "keyring>=25.7.0",
+]
+
+[project.scripts]
+gmail-unread = "gmail_unread.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0.3",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gmail_unread"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
