@@ -1,156 +1,133 @@
-# gmail-unread — Design
+# gmail-unread — Current Design
 
-**Date:** 2026-06-06
-**Status:** Approved for planning
+**Date:** 2026-06-10
+**Status:** Implemented, with Gmail-to-Telegram automation
 
 ## Summary
 
-A Python CLI that reads **unread inbox messages** across **multiple Gmail
-accounts** and returns them grouped by account. Authentication uses the
-**Gmail API over OAuth2**; per-account refresh tokens are stored in the
-**macOS Keychain**. Output is human-readable by default, JSON with `--json`.
+`gmail-unread` is a Python CLI toolkit for reading unread Gmail inbox messages
+across multiple accounts and delivering important unread items to Telegram.
+Authentication uses the Gmail API over OAuth2. Per-account refresh tokens and
+the Telegram bot token are stored in a project-local, git-ignored SQLite
+secret store. Git-ignored local files also hold config such as the Telegram
+chat ID and delivery-state database.
 
-## Why not cookies
+The project has four user-facing commands:
 
-The original idea was to pull Gmail session cookies from the macOS Keychain
-and call the Gmail API with them. This is not possible:
-
-- macOS Keychain does not store Gmail cookies. It stores one item — *"Chrome
-  Safe Storage"* — the AES key Chrome uses to encrypt its cookie database. The
-  cookies themselves live in an encrypted SQLite file in Chrome's profile.
-- The Gmail API (`gmail.googleapis.com`) only accepts OAuth2 bearer tokens. It
-  rejects browser session cookies entirely.
-- The only thing cookies enable is scraping the Gmail *web frontend* via
-  undocumented endpoints — fragile, against Gmail's ToS, and a frequent trigger
-  for Google "suspicious sign-in" account lockouts. Rejected.
-
-The legitimate analog of "a reusable credential in Keychain" is an **OAuth
-refresh token**, which is what this design stores.
-
-IMAP + app password was considered (avoids the Google Cloud project) but the
-user chose the Gmail API + OAuth path.
-
-## One-time prerequisite (manual, by the user)
-
-1. Create a Google Cloud project.
-2. Enable the **Gmail API**.
-3. Create an OAuth client of type **Desktop app**.
-4. Download the resulting `credentials.json`.
-
-The script is pointed at this `credentials.json`; it is the app identity that
-lets the OAuth consent flow run. Requested scope is read-only:
-`https://www.googleapis.com/auth/gmail.readonly`.
-
-## Credential storage
-
-- **Per-account refresh tokens → macOS Keychain**, via the Python `keyring`
-  library (Security framework backend). Service `gmail-unread`, username = the
-  account email, value = a small JSON token blob (refresh token, token URI,
-  client id/secret, scopes).
-- **Account index + path to `credentials.json` → config file** at
-  `~/.config/gmail-unread/config.json`. The *list* of which emails exist is not
-  sensitive; the tokens are, and those stay in Keychain. `keyring` cannot
-  enumerate accounts, so the config file is the source of truth for "all
-  stored accounts".
-
-## CLI surface
-
+```text
+gmail-unread          # fetch unread Gmail metadata/snippets
+delivery-state        # filter, mark, and vacuum delivered Gmail IDs
+telegram-send         # configure/test/send Telegram bot messages
+gmail-unread-agent    # fetch, dedupe, triage, send, and mark in one run
 ```
-gmail-unread [--json] [EMAIL ...]    # default action: fetch unread.
-                                     #   no EMAIL => all accounts in config index
-gmail-unread auth add <email>        # run OAuth in browser, store refresh token,
-                                     #   add email to config index
-gmail-unread auth remove <email>     # delete token from Keychain, remove from index
-gmail-unread auth list               # print configured accounts
+
+## Gmail Fetching
+
+`gmail-unread` reads Gmail with the read-only scope
+`https://www.googleapis.com/auth/gmail.readonly`. It never modifies the
+mailbox. Fetching uses the query `in:inbox is:unread`, capped at the newest 50
+messages per account. `--since` can add a Gmail `after:<epoch>` filter from a
+relative duration such as `30m`, `6h`, or `7d`, or from an ISO date/timestamp.
+
+Returned message data is intentionally small:
+
+```json
+{
+  "id": "gmail-message-id",
+  "from": "Sender <sender@example.com>",
+  "subject": "Subject",
+  "date": "Date header",
+  "snippet": "Gmail snippet"
+}
 ```
+
+Message bodies and attachments remain out of scope.
+
+## Local State
+
+- Gmail account index and the OAuth client JSON path live at
+  `~/.config/gmail-unread/config.json`.
+- Gmail refresh tokens and the Telegram bot token live at
+  `.gmail-unread/secrets.sqlite3` by default. The path can be overridden with
+  `GMAIL_UNREAD_SECRETS_DB`.
+- Telegram destination chat ID lives at `.gmail-unread/telegram.json` by
+  default.
+- Delivery state lives at `.gmail-unread/delivery-state.sqlite3` by default
+  and stores only `(account, message_id, delivered_at)`.
+
+The `.gmail-unread/` directory, OAuth client JSON, token files, caches, and
+virtualenv are git-ignored.
 
 ## Modules
 
-Each module has one clear purpose and is independently testable.
+- `config.py` — read/write the account index and OAuth client path.
+- `secret_store.py` — SQLite storage for OAuth and Telegram secrets.
+- `keychain.py` — compatibility wrapper for Gmail OAuth token blobs.
+- `auth.py` — run the OAuth installed-app flow, serialize credentials, and
+  refresh expired access tokens.
+- `gmail.py` — build the Gmail service, list unread IDs, batch-fetch metadata,
+  and parse headers/snippets.
+- `output.py` — render Gmail fetch results as pretty text or JSON.
+- `cli.py` — `gmail-unread` CLI, auth subcommands, concurrent account fetches,
+  and `--since` parsing.
+- `delivery_state.py` — SQLite delivery dedupe primitives.
+- `delivery_state_cli.py` — `delivery-state filter|mark|vacuum`.
+- `telegram.py` — Telegram Bot API client, token storage, chat config.
+- `telegram_cli.py` — `telegram-send token|chat|chats|test|send`.
+- `automation.py` — local triage/ranking, notification formatting, Telegram
+  send orchestration, and delivery marking.
+- `automation_cli.py` — `gmail-unread-agent` command-line wrapper.
 
-- **`config.py`** — read/write `~/.config/gmail-unread/config.json` (account
-  list, `credentials.json` path). Creates the dir/file on first use.
-- **`keychain.py`** — `store(email, blob)`, `load(email) -> blob | None`,
-  `delete(email)` via `keyring`. JSON-encodes the token blob.
-- **`auth.py`** — run the OAuth installed-app (loopback redirect) flow using
-  `google-auth-oauthlib`; build `google.oauth2.credentials.Credentials` from a
-  stored blob; refresh when expired and persist the refreshed blob back to
-  Keychain. The interactive browser leg lives here and is kept thin.
-- **`gmail.py`** — given `Credentials`, build the service and:
-  1. `users().messages().list(userId="me", q="in:inbox is:unread",
-     maxResults=50)` — newest 50 unread inbox message IDs.
-  2. One `BatchHttpRequest` of `users().messages().get(id, format="metadata",
-     metadataHeaders=["From","Subject","Date"])` — collect From/Subject/Date +
-     `snippet` from each response.
-  3. Return `{"count": int, "messages": [ {id, from, subject, date, snippet} ]}`.
-- **`output.py`** — `render_pretty(results)` and `render_json(results)`.
-- **`cli.py` / `__main__.py`** — argparse, subcommand dispatch, concurrency,
-  wiring modules together.
+## Automation Flow
 
-## Data flow (fetch)
+`gmail-unread-agent` is the unattended path:
 
-Target accounts are processed **concurrently** via a thread pool (I/O-bound):
+1. Fetch unread inbox metadata/snippets for all configured accounts, or the
+   accounts passed on the command line.
+2. Remove Gmail IDs already present in delivery state.
+3. Classify each remaining message as `urgent`, `high`, `normal`, or `low`
+   using deterministic rules over sender, subject, and snippet.
+4. Skip messages below `--min-priority` (`normal` by default, so low-signal
+   newsletters/promotions are left out unless requested).
+5. Sort selected messages by priority while preserving Gmail order within the
+   same priority.
+6. Send one plain-text Telegram summary per selected Gmail message.
+7. Mark only successfully sent Gmail IDs as delivered. Failed sends stay
+   eligible for the next run.
 
-1. Load token blob from Keychain → build `Credentials` → refresh if expired
-   (write the refreshed blob back to Keychain).
-2. List unread inbox message IDs (cap 50 newest).
-3. Batch-fetch metadata + snippet for those IDs.
-4. Produce `{count, messages[]}` for the account.
+The agent prints a JSON report containing fetched account counts, fetch errors,
+planned notifications, skipped messages, Telegram successes/failures, and the
+number of Gmail IDs marked delivered. `--dry-run` performs every step except
+Telegram delivery and marking.
 
-## Output
+## Error Handling
 
-- **Pretty (default):** one block per account — header `email (N unread)`, then
-  one line per message: `date · from · subject · snippet`. Accounts with errors
-  show the error instead of a count.
-- **`--json`:**
-  ```json
-  {
-    "accounts": {
-      "<email>": {
-        "unread_count": 3,
-        "messages": [
-          {"id": "...", "from": "...", "subject": "...", "date": "...", "snippet": "..."}
-        ]
-      }
-    },
-    "errors": { "<email>": "human-readable error" }
-  }
-  ```
-
-## Error handling
-
-- **No token for a requested email** → clear message: run
-  `gmail-unread auth add <email>`.
-- **Revoked/expired refresh token** (`invalid_grant`) → record the account under
-  `errors` with a "re-auth needed" message; continue other accounts.
-- **Network / API error on one account** → recorded under `errors`; other
-  accounts still returned. A single bad account never aborts the run.
-- Exit code is non-zero if *all* requested accounts failed, zero otherwise.
+- Missing Gmail token for one account records an account error; other accounts
+  still run.
+- If all requested accounts fail, the relevant command exits non-zero.
+- Missing Telegram bot token or chat ID prevents sending and exits non-zero
+  only when there are notifications to send.
+- Telegram send failures are reported per message. Successful sends are still
+  marked delivered; failed sends are not.
+- Delivery-state vacuum defaults to seven days and can be overridden with
+  `--older-than`.
 
 ## Testing
 
-- **`gmail.py`** — mock the Google service object; feed canned `list`/`get`
-  responses; assert parsing, field extraction, and the 50-message cap.
-- **`keychain.py`** — use `keyring`'s in-memory backend; round-trip
-  store/load/delete; `load` of a missing account returns `None`.
-- **`config.py`** — round-trip read/write against a temp dir; first-use
-  creation.
-- **`output.py`** — assert pretty and JSON rendering from fixture results,
-  including the errors section.
-- **`auth.py`** — test the token-refresh path with mocked `Credentials`. The
-  browser/loopback leg is not unit-tested.
+Tests cover config and SQLite secret round-trips, OAuth serialization/refresh,
+Gmail parsing/listing, pretty/JSON output, delivery-state filtering/marking,
+Telegram client/CLI behavior, and automation triage/send/mark behavior.
 
-## Dependencies & tooling
+Run the suite with:
 
-- Runtime: Python 3.
-- Libraries: `google-api-python-client`, `google-auth`,
-  `google-auth-oauthlib`, `keyring`.
-- Managed with `uv` in a project venv. Console entry point `gmail-unread`.
+```bash
+uv run pytest
+```
 
-## Out of scope (YAGNI)
+## Explicit Non-Goals
 
-- Reading message bodies / attachments.
-- Marking messages read, sending, or any write operation.
-- Non-inbox labels, search beyond `in:inbox is:unread`.
-- Caching / incremental sync.
-- Non-macOS Keychain backends (relies on `keyring` defaulting to Keychain on macOS).
+- Reading full message bodies or attachments.
+- Marking Gmail messages read, archiving, labeling, deleting, or sending mail.
+- Browser-cookie based Gmail access.
+- External LLM dependency for triage. The current automation is deterministic
+  and local so it can run unattended from cron/launchd.

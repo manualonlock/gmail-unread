@@ -7,11 +7,13 @@ dependencies = [
     "google-api-python-client>=2.197.0",
     "google-auth>=2.53.0",
     "google-auth-oauthlib>=1.4.0",
-    "keyring>=25.7.0",
 ]
 
 [project.scripts]
 gmail-unread = "gmail_unread.cli:main"
+delivery-state = "gmail_unread.delivery_state_cli:main"
+telegram-send = "gmail_unread.telegram_cli:main"
+gmail-unread-agent = "gmail_unread.automation_cli:main"
 
 [dependency-groups]
 dev = [

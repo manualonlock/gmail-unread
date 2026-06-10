@@ -1,12 +1,41 @@
 """Command-line interface: fetch unread messages and manage account auth."""
 import argparse
+import re
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 
 from . import auth, config, gmail, keychain, output
 
+_DURATION_SECONDS = {
+    "m": 60,
+    "h": 60 * 60,
+    "d": 24 * 60 * 60,
+}
 
-def _fetch_account(email: str, credentials_path: str) -> dict:
+
+def _parse_since(value: str) -> int:
+    duration = re.fullmatch(r"([1-9]\d*)([mhd])", value.lower())
+    if duration:
+        amount, unit = duration.groups()
+        return int(time.time()) - int(amount) * _DURATION_SECONDS[unit]
+
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            "must be a duration such as 30m, 6h, or 7d, or an ISO date or "
+            "timestamp such as 2026-06-01 or 2026-06-01T14:30:00+02:00"
+        ) from exc
+    if parsed.tzinfo is None:
+        parsed = parsed.astimezone()
+    return int(parsed.timestamp())
+
+
+def _fetch_account(
+    email: str, credentials_path: str, since: int | None = None
+) -> dict:
     blob = keychain.load(email)
     if blob is None:
         raise RuntimeError(f"no stored token; run: gmail-unread auth add {email}")
@@ -15,10 +44,10 @@ def _fetch_account(email: str, credentials_path: str) -> dict:
     if refreshed:
         keychain.store(email, auth.credentials_to_blob(creds))
     service = gmail.build_service(creds)
-    return gmail.list_unread(service)
+    return gmail.list_unread(service, after=since)
 
 
-def _run_fetch(emails, as_json: bool) -> int:
+def _run_fetch(emails, as_json: bool, since: int | None = None) -> int:
     cfg = config.load_config()
     targets = emails or cfg.get("accounts", [])
     if not targets:
@@ -29,7 +58,9 @@ def _run_fetch(emails, as_json: bool) -> int:
     creds_path = cfg.get("credentials_path", "")
     results, errors = {}, {}
     with ThreadPoolExecutor(max_workers=8) as pool:
-        futures = {pool.submit(_fetch_account, e, creds_path): e for e in targets}
+        futures = {
+            pool.submit(_fetch_account, e, creds_path, since): e for e in targets
+        }
         for fut, email in futures.items():
             try:
                 results[email] = fut.result()
@@ -98,6 +129,15 @@ def main(argv=None) -> int:
         return _auth_main(argv[1:])
     parser = argparse.ArgumentParser(prog="gmail-unread")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument(
+        "--since",
+        type=_parse_since,
+        metavar="DATE_OR_TIME",
+        help=(
+            "only messages received after a relative duration (30m, 6h, 7d) "
+            "or ISO date/timestamp"
+        ),
+    )
     parser.add_argument("emails", nargs="*")
     args = parser.parse_args(argv)
-    return _run_fetch(args.emails, args.json)
+    return _run_fetch(args.emails, args.json, args.since)

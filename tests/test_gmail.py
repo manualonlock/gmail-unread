@@ -42,8 +42,10 @@ class _FakeMessages:
     def __init__(self, list_result, get_results):
         self._list_result = list_result
         self._get_results = get_results
+        self.list_kwargs = None
 
     def list(self, **kwargs):
+        self.list_kwargs = kwargs
         return _FakeRequest(self._list_result)
 
     def get(self, *, userId, id, **kwargs):
@@ -73,7 +75,8 @@ class _FakeBatch:
 
 class FakeService:
     def __init__(self, list_result, get_results):
-        self._users = _FakeUsers(_FakeMessages(list_result, get_results))
+        self.messages = _FakeMessages(list_result, get_results)
+        self._users = _FakeUsers(self.messages)
 
     def users(self):
         return self._users
@@ -110,3 +113,11 @@ def test_list_unread_empty():
     service = FakeService({}, {})
     result = gmail.list_unread(service)
     assert result == {"unread_count": 0, "messages": []}
+
+
+def test_list_unread_adds_after_filter():
+    service = FakeService({}, {})
+    gmail.list_unread(service, after=1780300800)
+    assert service.messages.list_kwargs["q"] == (
+        "in:inbox is:unread after:1780300800"
+    )

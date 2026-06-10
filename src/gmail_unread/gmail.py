@@ -29,11 +29,12 @@ def parse_message(response: dict) -> dict:
     }
 
 
-def list_unread(service) -> dict:
+def list_unread(service, after: int | None = None) -> dict:
+    query = f"{QUERY} after:{after}" if after is not None else QUERY
     resp = (
         service.users()
         .messages()
-        .list(userId="me", q=QUERY, maxResults=MAX_RESULTS)
+        .list(userId="me", q=query, maxResults=MAX_RESULTS)
         .execute()
     )
     ids = [m["id"] for m in resp.get("messages", [])]
