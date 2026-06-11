@@ -1,5 +1,8 @@
 # gmail-unread
 
+[![Tests](https://github.com/manualonlock/gmail-unread/actions/workflows/test.yml/badge.svg)](https://github.com/manualonlock/gmail-unread/actions/workflows/test.yml)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+
 Read unread Gmail **inbox** messages across multiple accounts, grouped by
 account, and optionally triage/send the important ones to Telegram.
 
