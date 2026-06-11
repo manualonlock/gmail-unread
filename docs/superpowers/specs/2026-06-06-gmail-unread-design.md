@@ -12,13 +12,14 @@ the Telegram bot token are stored in a project-local, git-ignored SQLite
 secret store. Git-ignored local files also hold config such as the Telegram
 chat ID and delivery-state database.
 
-The project has four user-facing commands:
+The project has five user-facing commands:
 
 ```text
 gmail-unread          # fetch unread Gmail metadata/snippets
 delivery-state        # filter, mark, and vacuum delivered Gmail IDs
 telegram-send         # configure/test/send Telegram bot messages
 gmail-unread-agent    # fetch, dedupe, triage, send, and mark in one run
+gmail-unread-codex-agent  # Codex CLI-selected Telegram digest
 ```
 
 ## Gmail Fetching
@@ -77,6 +78,9 @@ virtualenv are git-ignored.
 - `automation.py` — local triage/ranking, notification formatting, Telegram
   send orchestration, and delivery marking.
 - `automation_cli.py` — `gmail-unread-agent` command-line wrapper.
+- `codex_automation.py` — Codex CLI digest selection, Telegram digest sending,
+  and delivery marking.
+- `codex_automation_cli.py` — `gmail-unread-codex-agent` command-line wrapper.
 
 ## Automation Flow
 
@@ -99,6 +103,12 @@ The agent prints a JSON report containing fetched account counts, fetch errors,
 planned notifications, skipped messages, Telegram successes/failures, and the
 number of Gmail IDs marked delivered. `--dry-run` performs every step except
 Telegram delivery and marking.
+
+`gmail-unread-codex-agent` is the smarter unattended path for the daily digest.
+It fetches and dedupes unread Gmail metadata locally, asks `codex exec` to
+select only important/actionable messages and write one Telegram digest, sends
+that digest, and marks only the selected Gmail IDs after a successful Telegram
+send.
 
 ## Error Handling
 
@@ -129,5 +139,5 @@ uv run pytest
 - Reading full message bodies or attachments.
 - Marking Gmail messages read, archiving, labeling, deleting, or sending mail.
 - Browser-cookie based Gmail access.
-- External LLM dependency for triage. The current automation is deterministic
-  and local so it can run unattended from cron/launchd.
+- Reading full message bodies or attachments for Codex triage. The Codex digest
+  path receives only Gmail metadata and snippets.

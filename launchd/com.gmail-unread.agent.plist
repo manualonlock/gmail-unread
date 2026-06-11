@@ -8,19 +8,21 @@
 
   <key>ProgramArguments</key>
   <array>
-    <string>/Users/yahor_yena/Projects/gmail-unread/.venv/bin/gmail-unread-agent</string>
+    <string>/Users/yahor_yena/Projects/gmail-unread/.venv/bin/gmail-unread-codex-agent</string>
     <string>--since</string>
-    <string>30m</string>
+    <string>24h</string>
   </array>
 
   <key>WorkingDirectory</key>
   <string>/Users/yahor_yena/Projects/gmail-unread</string>
 
-  <key>RunAtLoad</key>
-  <true/>
-
-  <key>StartInterval</key>
-  <integer>300</integer>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>10</integer>
+    <key>Minute</key>
+    <integer>0</integer>
+  </dict>
 
   <key>StandardOutPath</key>
   <string>/Users/yahor_yena/Projects/gmail-unread/.gmail-unread/logs/agent.out.log</string>

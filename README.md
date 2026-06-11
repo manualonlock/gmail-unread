@@ -153,11 +153,9 @@ Run it continuously on macOS with launchd:
 mkdir -p .gmail-unread/logs ~/Library/LaunchAgents
 cp launchd/com.gmail-unread.agent.plist ~/Library/LaunchAgents/
 launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.gmail-unread.agent.plist
-launchctl kickstart -k "gui/$(id -u)/com.gmail-unread.agent"
 ```
 
-The included LaunchAgent runs every five minutes and writes logs to
-`.gmail-unread/logs/agent.out.log` and `.gmail-unread/logs/agent.err.log`.
+The included LaunchAgent uses the Codex digest agent described below.
 
 Tune how much gets through:
 
@@ -181,6 +179,31 @@ The command prints a JSON report with `notifications`, `skipped`, `sent`,
 `failed`, and `marked_delivered` sections. It also accepts `--database PATH`
 and `--telegram-config PATH` overrides for automation jobs that run outside the
 project directory.
+
+## Run the Codex digest agent
+
+The `gmail-unread-codex-agent` command keeps the same Gmail fetch,
+delivery-state dedupe, Telegram delivery, and post-send marking, but delegates
+message selection and digest writing to the local Codex CLI. It passes only
+unread, undelivered Gmail metadata/snippets to Codex and expects structured JSON
+back. Codex returns one Telegram-ready digest plus the Gmail IDs it selected,
+so the script can mark only successfully sent messages as delivered.
+
+Preview the daily digest without sending:
+
+```bash
+uv run gmail-unread-codex-agent --since 24h --dry-run
+```
+
+Send the selected digest:
+
+```bash
+uv run gmail-unread-codex-agent --since 24h
+```
+
+The included LaunchAgent uses the Codex digest agent by default. It runs daily
+at 10:00 local time with `--since 24h` and writes logs to
+`.gmail-unread/logs/agent.out.log` and `.gmail-unread/logs/agent.err.log`.
 
 ## Notes
 

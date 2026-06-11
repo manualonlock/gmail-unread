@@ -13,6 +13,7 @@ gmail-unread          # auth + unread Gmail fetches
 delivery-state        # delivered-ID filter/mark/vacuum
 telegram-send         # Telegram bot setup and direct JSON sends
 gmail-unread-agent    # unattended Gmail-to-Telegram automation
+gmail-unread-codex-agent  # Codex CLI-selected daily Telegram digest
 ```
 
 ## Current Automation Goal
@@ -53,6 +54,13 @@ Run for real:
 uv run gmail-unread-agent --since 30m
 ```
 
+Run the Codex-powered digest:
+
+```bash
+uv run gmail-unread-codex-agent --since 24h --dry-run
+uv run gmail-unread-codex-agent --since 24h
+```
+
 Tune signal/noise:
 
 ```bash
@@ -69,6 +77,9 @@ uv run gmail-unread-agent --min-priority low
 - `src/gmail_unread/automation.py` — triage, summary formatting, sending, and
   delivery marking.
 - `src/gmail_unread/automation_cli.py` — `gmail-unread-agent` CLI.
+- `src/gmail_unread/codex_automation.py` — Codex CLI digest selection and
+  sending.
+- `src/gmail_unread/codex_automation_cli.py` — `gmail-unread-codex-agent` CLI.
 
 ## Verification
 
@@ -89,9 +100,5 @@ uv run pytest
 These are intentionally left as future enhancements, not missing requirements
 for the current automation:
 
-- Add configurable keyword lists or sender allow/block rules.
-- Add a launchd plist or cron example for scheduled runs.
-- Add richer notification grouping if one Telegram digest per run becomes
-  preferable to one Telegram message per selected Gmail item.
-- Add a real summarizer only if full message-body access and an external model
-  dependency become acceptable.
+- Add configurable keyword lists or sender allow/block rules for the
+  deterministic agent.
